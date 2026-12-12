@@ -96,6 +96,9 @@ CLAIM_FAILURE_TEXT = {
 # 额度类 403 不代表登录失效：112 = 额度耗尽；110 = 每日计费次数上限
 QUOTA_COOLDOWN_112 = "额度已耗尽（code 112）"
 QUOTA_COOLDOWN_110 = "每日计费次数已达上限（code 110）"
+# Qoder CN 自 2026-11-19 起不再向免费版账号发放每日积分；这些套餐类型没有每日积分活动是正常的
+PLAN_TYPE_PATH = "/sash/api/v2/me/usage"
+FREE_PLAN_TYPES = ("personal_standard",)
 
 ONLY = None
 REFRESH_ONLY = False
@@ -824,6 +827,23 @@ def fetch_campaign_rows(account):
     return campaign_rows_from_payload(json_of(response)), risk_note, ""
 
 
+def account_plan_type(account):
+    """账号套餐类型（如 personal_professional_trial / personal_standard）；读不到返回空串。"""
+    headers = {"accept": "application/json", "authorization": "Bearer %s" % account["access"],
+               "cosy-clienttype": "10", "user-agent": "Qoder"}
+    try:
+        response = request("GET", OPEN_API + PLAN_TYPE_PATH, headers=headers, retries=1)
+    except Exception:
+        return ""
+    if response.status_code != 200:
+        return ""
+    payload = json_of(response)
+    usage = payload.get("qoderUsage") if isinstance(payload, dict) else None
+    if not isinstance(usage, dict):
+        return ""
+    return first_text(usage.get("userType"), usage.get("user_type")).lower()
+
+
 def do_checkin(account):
     """返回 (是否本次新领取, 是否无异常, 说明文字)。"""
     if daily_before_reset():
@@ -854,6 +874,10 @@ def do_checkin(account):
             return False, True, "今日已领取"
         if risk_note:
             return False, False, "未领取：%s" % risk_note
+        # 没有每日积分活动时先看套餐：免费版账号本来就没有每日积分，属于正常情况，不算故障
+        plan_type = account_plan_type(account)
+        if plan_type in FREE_PLAN_TYPES:
+            return False, True, "免费版账号没有每日积分活动（Qoder CN 自 2026-11-19 起仅向试用、付费个人版和会员卡发放），无需领取"
         return False, False, ("上游暂未给该账号下发每日积分活动（每天 10:00 开启；"
                               "若已在客户端领过，活动行会消失）")
 
