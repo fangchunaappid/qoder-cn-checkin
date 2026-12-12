@@ -1,0 +1,115 @@
+name: Qoder CN Daily Checkin
+
+on:
+  schedule:
+    # Qoder 每日奖励北京时间 10:00 刷新（cron 用 UTC）
+    # 北京时间每天 10:05 —— 主跑
+    - cron: "5 2 * * *"
+    # 北京时间每天 10:40 —— 补跑：活动偶发延迟下发 / 网络超时时补上；
+    # 已领取的账号只显示「今日已领取」，不会重复推送
+    - cron: "40 2 * * *"
+  workflow_dispatch:
+    inputs:
+      force_push:
+        description: "强制推送飞书（忽略「今日已领不重复推送」）"
+        type: boolean
+        default: false
+
+# 串行锁：两次触发重叠时排队执行，后跑的会检测到「今日已领取」并不重复推送
+concurrency:
+  group: qoder-cn-checkin
+  cancel-in-progress: false
+
+permissions:
+  # 写权限仅用于文末 keepalive：公共仓库 60 天无提交会被 GitHub 自动停用定时任务
+  contents: write
+
+env:
+  TZ: Asia/Shanghai
+  # 加密凭据缓存的密钥（续期会轮换 token，需要跨运行保存最新的 refresh_token）
+  QODER_CACHE_KEY: ${{ secrets.QODER_CACHE_KEY }}
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      # ── 续期后的 token 加密缓存：恢复 → 解密 → 签到 → 加密 → 保存 ──
+      - name: Restore encrypted token cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .qoder-cache/state.enc
+          key: qoder-state-v1-${{ github.run_id }}
+          restore-keys: |
+            qoder-state-v1-
+
+      - name: Decrypt token cache
+        if: ${{ hashFiles('.qoder-cache/state.enc') != '' }}
+        run: |
+          if [ -z "$QODER_CACHE_KEY" ]; then
+            echo "::error::存在加密缓存但缺少 QODER_CACHE_KEY，无法解密——请在仓库 Secrets 添加"
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -salt -pass env:QODER_CACHE_KEY \
+            -in .qoder-cache/state.enc -out "$RUNNER_TEMP/state.tar"
+          tar -xf "$RUNNER_TEMP/state.tar" -C .
+          rm -f "$RUNNER_TEMP/state.tar"
+
+      - name: Run checkin
+        env:
+          QODER_FORCE_PUSH: ${{ inputs.force_push }}
+          QODER_TOKENS: ${{ secrets.QODER_TOKENS }}
+          QODER_DEVICE: ${{ secrets.QODER_DEVICE }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          QODER_WINDOW_RETRY: "1"
+          QODER_WINDOW_RETRY_MAX: "16"
+          QODER_WINDOW_RETRY_GAP: "90"
+        run: python qoder_daily.py
+
+      # 续期可能先成功、后续请求才失败：只要运行过就保存，避免轮换后的 token 丢失
+      - name: Encrypt token cache
+        if: ${{ always() && env.QODER_CACHE_KEY != '' }}
+        run: |
+          if [ -f qoder_tokens.json ]; then
+            mkdir -p .qoder-cache
+            tar -cf "$RUNNER_TEMP/state.tar" qoder_tokens.json
+            openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:QODER_CACHE_KEY \
+              -in "$RUNNER_TEMP/state.tar" -out .qoder-cache/state.enc
+            rm -f "$RUNNER_TEMP/state.tar"
+          fi
+
+      - name: Save encrypted token cache
+        if: ${{ always() && env.QODER_CACHE_KEY != '' && hashFiles('.qoder-cache/state.enc') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .qoder-cache/state.enc
+          key: qoder-state-v1-${{ github.run_id }}
+
+      # GitHub 会停用「60 天无提交」公共仓库的定时任务；距上次提交 ≥50 天就补一个空提交续命
+      - name: Keepalive（防 60 天无提交被停用）
+        if: ${{ always() }}
+        run: |
+          days=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          echo "上次提交距今 ${days} 天"
+          if [ "$days" -ge 50 ]; then
+            git config user.name  "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            date -u +%Y-%m-%dT%H:%M:%SZ > .keepalive
+            git add .keepalive
+            git commit -m "chore: keepalive（防定时任务因 60 天无提交被停用）"
+            git push
+            echo "✅ 已补空提交，60 天计时器重置"
+          else
+            echo "⏳ 距 60 天阈值还剩 $(( 60 - days )) 天，无需处理"
+          fi
