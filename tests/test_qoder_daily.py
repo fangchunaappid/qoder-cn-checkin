@@ -168,6 +168,35 @@ class CheckinFlowTests(unittest.TestCase):
                              (False, True, "今日奖励 10:00（北京时间）才刷新，本次不领取"))
         fetch.assert_not_called()
 
+    def test_free_plan_account_without_daily_campaign_is_not_a_failure(self):
+        # 免费版账号本来就没有每日积分活动：算正常，不让任务失败、也不推送告警
+        with patch.object(qoder_daily, "daily_window_retry_enabled", return_value=False), \
+                patch.object(qoder_daily, "fetch_campaign_rows", return_value=([], "", "")), \
+                patch.object(qoder_daily, "account_plan_type", return_value="personal_standard"), \
+                patch.object(qoder_daily, "claim_campaign") as claim:
+            new, ok, message = qoder_daily.do_checkin(self.account)
+        self.assertEqual((new, ok), (False, True))
+        self.assertIn("免费版", message)
+        claim.assert_not_called()
+
+    def test_other_plan_without_daily_campaign_is_still_a_failure(self):
+        with patch.object(qoder_daily, "daily_window_retry_enabled", return_value=False), \
+                patch.object(qoder_daily, "fetch_campaign_rows", return_value=([], "", "")), \
+                patch.object(qoder_daily, "account_plan_type", return_value="personal_professional_trial"):
+            new, ok, message = qoder_daily.do_checkin(self.account)
+        self.assertEqual((new, ok), (False, False))
+        self.assertIn("下发每日积分活动", message)
+
+    def test_plan_type_is_read_from_the_usage_endpoint(self):
+        with patch.object(qoder_daily, "request", return_value=fake(
+                {"displayMode": "qoder", "qoderUsage": {"userType": "Personal_Standard"}})) as request:
+            self.assertEqual(qoder_daily.account_plan_type(self.account), "personal_standard")
+        self.assertIn("/sash/api/v2/me/usage", request.call_args[0][1])
+        with patch.object(qoder_daily, "request", return_value=fake({"displayMode": "qoder"})):
+            self.assertEqual(qoder_daily.account_plan_type(self.account), "")
+        with patch.object(qoder_daily, "request", side_effect=RuntimeError("down")):
+            self.assertEqual(qoder_daily.account_plan_type(self.account), "")
+
 
 class QuotaTests(unittest.TestCase):
     def test_all_quota_pools_are_summed(self):
