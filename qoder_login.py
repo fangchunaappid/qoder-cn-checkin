@@ -14,7 +14,10 @@
   python qoder_login.py --note 主号          # 指定备注名（写进账号行）
   python qoder_login.py --no-verify          # 跳过登录后校验
   python qoder_login.py --device-id ID       # 指定设备标识
+  python qoder_login.py --save-secret        # 登录成功后直接写进本仓库的 Secret QODER_TOKENS
+  python qoder_login.py --save-secret 用户名/仓库名
   python qoder_login.py --export-device      # 不登录，只输出 QODER_DEVICE
+  python qoder_login.py --save-device        # 不登录，把本机设备身份直接写进本仓库的 Secret QODER_DEVICE
 
 输出（作为 GitHub Secret 的值）:
   QODER_TOKENS   备注|access_token|refresh_token        （多账号每行一条）
@@ -283,30 +286,64 @@ def local_machine_os():
 
 
 def export_device():
-    """打印 QODER_DEVICE；本机取不到设备身份时返回 False。"""
+    """生成 QODER_DEVICE 这一行；本机取不到设备身份时返回 None。"""
     values = device_values()
     if not values:
         print("ℹ️ 本机没有装 Qoder CN 客户端，生成不了 QODER_DEVICE。"
               "GitHub Actions 上运行签到需要它：请换一台装着 Qoder CN 的电脑执行 "
-              "python qoder_login.py --export-device")
-        return False
+              "python qoder_login.py --export-device", file=sys.stderr)
+        return None
     hostname = (os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME")
                 or socket.gethostname() or "").strip()
-    device_line = "|".join([load_machine_id(), hostname, values["machineToken"],
-                            values["machineCode"], values["machineType"],
-                            local_client_version() or "0.6.9", local_machine_os()])
+    return "|".join([load_machine_id(), hostname, values["machineToken"],
+                     values["machineCode"], values["machineType"],
+                     local_client_version() or "0.6.9", local_machine_os()])
+
+
+def print_device(device_line):
     print("-" * 50)
     print("✅ 将下面这行填进 GitHub Secret「QODER_DEVICE」（Actions 必填；各账号通用，不用改）")
     print("-" * 50)
     print(device_line)
     print("-" * 50)
-    return True
+
+
+def save_device(target=""):
+    """把本机设备身份直接写进仓库 Secret QODER_DEVICE（各账号通用，整体替换）。返回是否已写入。"""
+    device_line = export_device()
+    if not device_line:
+        return False
+    import save_secret
+    return save_secret.save_or_print("QODER_DEVICE", device_line, target, append=False)
+
+
+def option_value(args, name):
+    """取命令行选项 --name 的值；没给值时返回空串。"""
+    if name in args:
+        try:
+            value = args[args.index(name) + 1].strip()
+            if value and not value.startswith("--"):
+                return value
+        except Exception:
+            pass
+    return ""
 
 
 def main():
     args = sys.argv[1:]
     if "--export-device" in args:
-        return 0 if export_device() else 1
+        device_line = export_device()
+        if not device_line:
+            return 1
+        if "--save-secret" in args:
+            # 不在屏幕上显示设备身份，直接写进仓库 Secret QODER_DEVICE（各账号通用，整体替换）
+            import save_secret
+            return 0 if save_secret.save_or_print(
+                "QODER_DEVICE", device_line, option_value(args, "--save-secret"), append=False) else 1
+        print_device(device_line)
+        return 0
+    if "--save-device" in args:
+        return 0 if save_device(option_value(args, "--save-device")) else 1
     do_verify = "--no-verify" not in args
     note = ""
     if "--note" in args:
@@ -366,6 +403,18 @@ def main():
 
     env_line = "|".join([note or "QoderCN", credentials["access_token"],
                          credentials["refresh_token"] or "-"])
+    if "--save-secret" in args:
+        # 直接写进仓库 Secret，不在终端显示凭据；写不进去时会打印账号行
+        import save_secret
+        saved = save_secret.save_or_print("QODER_TOKENS", env_line, option_value(args, "--save-secret"),
+                                          default_note="QoderCN")
+        device_line = export_device()
+        if device_line:
+            # QODER_DEVICE 各账号通用；仓库里还没有时顺手写入，已经有了就不动
+            saved = save_secret.save_or_print(
+                "QODER_DEVICE", device_line, option_value(args, "--save-secret"),
+                append=False) and saved
+        return 0 if saved else 1
     print("\n" + "-" * 50)
     print("✅ 将下面这行作为 GitHub Secret「QODER_TOKENS」的值（多账号每行一条）")
     print("-" * 50)

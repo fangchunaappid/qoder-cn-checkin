@@ -34,13 +34,28 @@ python qoder_login.py
 
 `QODER_DEVICE` 各账号通用，只需生成一次。如果只想重新生成它，运行 `python qoder_login.py --export-device`。
 
+#### 让登录工具直接写 Secret（推荐）
+
+不想手动复制的话，加上 `--save-secret`：登录成功后，账号行和本机设备身份直接写进本仓库的 Secret（`QODER_TOKENS`、`QODER_DEVICE`），不在终端显示。
+
+```powershell
+pip install requests pynacl
+python qoder_login.py --save-secret
+```
+
+- 写入用的是这台电脑的 Git 凭据管理器里保存的 GitHub 登录，它需要有目标仓库 Actions Secrets 的读写权限。仓库地址按本仓库的 `origin` 确定；要写到别的仓库，写成 `--save-secret 用户名/仓库名`。
+- 多账号：每个账号运行一次，新账号会追加为新的一行。
+- 追加时要和之前写入的内容合并。GitHub 不允许读回 Secret，所以之前写入的 `QODER_TOKENS` 内容会在本机留一份副本（`~/.checkin-secrets` 目录，Windows 上已加密，只有当前系统用户能解开）。本机没有这份副本时，脚本不会覆盖已有的 Secret，而是把账号行打印出来。
+- 没有装 pynacl、或写入失败时，同样会退回到打印账号行的方式。
+- `python qoder_login.py --export-device --save-secret` 只更新 `QODER_DEVICE`。
+
 ### 2. 配置 Secrets
 
 仓库 → Settings → Secrets and variables → Actions → New repository secret：
 
 | Secret | 必填 | 内容 |
 | :--- | :--- | :--- |
-| `QODER_TOKENS` | 是 | 登录工具输出的账号行，多账号每行一条 |
+| `QODER_TOKENS` | 是 | 登录工具输出的账号行，多账号每行一条；用 `--save-secret` 时由登录工具自动写入 |
 | `QODER_DEVICE` | 是 | 登录工具输出的设备身份行 |
 | `QODER_CACHE_KEY` | 是 | 任意一串较长的随机字符，用来加密保存续期后的凭据 |
 | `FEISHU_WEBHOOK` | 否 | 飞书自定义机器人的 Webhook 地址 |
@@ -83,9 +98,10 @@ python qoder_daily.py --no-notify       # 不推送
 
 ## 验证情况
 
-- 单元测试覆盖了活动识别、领取结果判定、登录失效与额度耗尽的区分、凭据轮换后的恢复（26 项，全部通过）。
+- 单元测试覆盖了活动识别、领取结果判定、登录失效与额度耗尽的区分、凭据轮换后的恢复、登录工具直接写 Secret（40 项，全部通过）。
 - 已确认脚本携带本机设备身份访问 Qoder 接口时，服务端正常返回「未登录」，而不是设备或风控错误。
-- **还没有用真实账号完成过一次完整的领取。** 登录后的请求需要你本人登录后才能验证。
+- 已用真实账号走通网页授权登录（拿到凭据、读到活动列表）和签到脚本在登录后的活动查询。
+- **「脚本实际完成一次每日积分的领取」这一步还没有被观察到。** 测试当天该账号的活动列表里没有每日积分活动，只有两个已领取的长期活动，脚本报告的是「未下发每日积分活动」。首次真实领取要到账号某天有可领活动时才能确认。
 
 ## 许可证
 
