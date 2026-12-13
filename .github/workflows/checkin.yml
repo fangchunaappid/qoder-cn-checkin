@@ -3,11 +3,13 @@ name: Qoder CN Daily Checkin
 on:
   schedule:
     # Qoder 每日奖励北京时间 10:00 刷新（cron 用 UTC）
-    # 北京时间每天 10:05 —— 主跑
-    - cron: "5 2 * * *"
-    # 北京时间每天 10:40 —— 补跑：活动偶发延迟下发 / 网络超时时补上；
+    # 主跑在 cron-job.org：每天北京时间 10:05 触发 workflow_dispatch
+    # 下面是 GitHub 自带的兜底定时，比主跑晚半小时以上：
+    # 北京时间每天 10:35（UTC 02:35）
+    - cron: "35 2 * * *"
+    # 北京时间每天 11:10（UTC 03:10）—— 再补一次：活动晚下发 / 网络超时时补上；
     # 已领取的账号只显示「今日已领取」，不会重复推送
-    - cron: "40 2 * * *"
+    - cron: "10 3 * * *"
   workflow_dispatch:
     inputs:
       force_push:
@@ -32,7 +34,8 @@ env:
 jobs:
   checkin:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 最坏情况：3 个账号各等待重试 16×90 秒 ≈ 72 分钟，再加安装依赖等开销
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
