@@ -855,8 +855,11 @@ def do_checkin(account):
         return False, False, error
     target, claimed = pick_daily_campaign(rows)
 
-    # 10:00-12:00 内活动尚未下发时，等待后重试
-    if target is None and not claimed and daily_window_retry_enabled() and daily_window_active():
+    # 10:00-12:00 内活动尚未下发时，等待后重试。
+    # 免费版账号本来就没有每日积分活动，等再久也不会出现，先确认套餐类型再决定要不要等，
+    # 否则每轮运行都要白等十几分钟才报告「免费版无需领取」。
+    if (target is None and not claimed and daily_window_retry_enabled()
+            and daily_window_active() and account_plan_type(account) not in FREE_PLAN_TYPES):
         max_attempts = min(30, max(1, _int_env("QODER_WINDOW_RETRY_MAX", 6)))
         gap = max(1, _int_env("QODER_WINDOW_RETRY_GAP", 600))
         for _attempt in range(max_attempts):
