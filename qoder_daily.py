@@ -30,7 +30,7 @@ Qoder 的「每日签到」是活动领取制（每天北京时间 10:00 刷新�
   QODER_MACHINE_HOSTNAME  【可选】设备主机名；不填用 QODER_DEVICE 里的，再没有用本机计算机名
   QODER_CLIENT_VERSION    【可选】客户端版本号（Cosy-Version）；不填读本机客户端，读不到用 0.6.9
   QODER_FORCE_PUSH        【可选】=1 时即使全部「今日已领」也推送（手动自测用）
-  QODER_WINDOW_RETRY      【可选】10:00-11:00 内活动尚未下发时等待重试，默认开
+  QODER_WINDOW_RETRY      【可选】10:00-12:00 内活动尚未下发时等待重试，默认开
   QODER_WINDOW_RETRY_MAX  【可选】最多重试次数，默认 6（上限 30）
   QODER_WINDOW_RETRY_GAP  【可选】重试间隔秒数，默认 600
 
@@ -796,7 +796,9 @@ def daily_before_reset():
 
 
 def daily_window_active():
-    return datetime.datetime.now(CN_TZ).hour == 10
+    # 覆盖 10:00–12:00：cron-job 10:05 主跑，GitHub 10:35 / 11:10 兜底，
+    # 11:10 的补跑也要能等待晚下发的活动
+    return datetime.datetime.now(CN_TZ).hour in (10, 11)
 
 
 def daily_window_retry_enabled():
@@ -853,7 +855,7 @@ def do_checkin(account):
         return False, False, error
     target, claimed = pick_daily_campaign(rows)
 
-    # 10:00-11:00 内活动尚未下发时，等待后重试
+    # 10:00-12:00 内活动尚未下发时，等待后重试
     if target is None and not claimed and daily_window_retry_enabled() and daily_window_active():
         max_attempts = min(30, max(1, _int_env("QODER_WINDOW_RETRY_MAX", 6)))
         gap = max(1, _int_env("QODER_WINDOW_RETRY_GAP", 600))
