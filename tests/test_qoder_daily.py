@@ -259,6 +259,17 @@ class DeviceProfileTests(unittest.TestCase):
         with patch.dict(os.environ, {"QODER_WINDOW_RETRY_MAX": "16"}, clear=False):
             self.assertEqual(qoder_daily._int_env("QODER_WINDOW_RETRY_MAX", 6), 16)
 
+    def test_retry_window_covers_the_11_oclock_backup_run(self):
+        # GitHub 兜底定时在 10:35 和 11:10；11 点这一小时也要能等待晚下发的活动
+        class FakeNow:
+            def __init__(self, hour):
+                self.hour = hour
+
+        for hour, expected in ((9, False), (10, True), (11, True), (12, False)):
+            with patch.object(qoder_daily, "datetime") as fake_datetime:
+                fake_datetime.datetime.now.return_value = FakeNow(hour)
+                self.assertEqual(qoder_daily.daily_window_active(), expected, "hour=%d" % hour)
+
 
 class TokenStoreTests(unittest.TestCase):
     def test_rotated_token_is_found_from_the_seed(self):
