@@ -26,12 +26,14 @@ def fake(payload, status_code=200, text=None):
 
 
 def daily_row(status="CLAIMABLE", campaign_id="camp-1", **overrides):
+    # endAt 用远期日期：活动窗口必须覆盖「真实运行时间」，否则过了某个时刻
+    # （比如 2026-12-13 10:00 北京时间）pick_daily_campaign 按真实时间判定会把行当作已过期
     row = {
         "campaignId": campaign_id,
         "actionType": "CLAIM_BENEFIT",
         "claimStatus": status,
         "startAt": "2026-12-12T02:00:00Z",
-        "endAt": "2026-12-13T02:00:00Z",
+        "endAt": "2027-12-31T02:00:00Z",
         "benefit": {"kind": "CREDITS", "amount": 100, "validity": {"days": 30}},
         "placements": [{"type": "POPUP", "content": {"zh": {"title": "每日 Credits"}}}],
     }
@@ -184,6 +186,35 @@ class CheckinFlowTests(unittest.TestCase):
                 patch.object(qoder_daily, "fetch_campaign_rows", return_value=([], "", "")), \
                 patch.object(qoder_daily, "account_plan_type", return_value="personal_professional_trial"):
             new, ok, message = qoder_daily.do_checkin(self.account)
+        self.assertEqual((new, ok), (False, False))
+        self.assertIn("下发每日积分活动", message)
+
+    def test_free_plan_account_does_not_wait_in_the_retry_window(self):
+        # 免费版账号本来就没有每日积分活动：10:00-12:00 的重试窗口里不等待，
+        # 直接报告「免费版无需领取」，避免每轮运行白等十几分钟才出结果
+        with patch.object(qoder_daily, "daily_window_retry_enabled", return_value=True), \
+                patch.object(qoder_daily, "daily_window_active", return_value=True), \
+                patch.object(qoder_daily, "fetch_campaign_rows", return_value=([], "", "")), \
+                patch.object(qoder_daily, "account_plan_type", return_value="personal_standard"), \
+                patch.object(qoder_daily, "claim_campaign") as claim, \
+                patch.object(qoder_daily.time, "sleep") as sleep:
+            new, ok, message = qoder_daily.do_checkin(self.account)
+        self.assertEqual((new, ok), (False, True))
+        self.assertIn("免费版", message)
+        claim.assert_not_called()
+        sleep.assert_not_called()
+
+    def test_trial_account_without_campaign_still_waits_in_the_window(self):
+        # 非免费版账号在窗口内没有活动时仍然等待重试，晚下发的活动才能被等到
+        with patch.object(qoder_daily, "daily_window_retry_enabled", return_value=True), \
+                patch.object(qoder_daily, "daily_window_active", return_value=True), \
+                patch.object(qoder_daily, "fetch_campaign_rows", return_value=([], "", "")), \
+                patch.object(qoder_daily, "account_plan_type", return_value="personal_professional_trial"), \
+                patch.object(qoder_daily, "claim_campaign") as claim, \
+                patch.object(qoder_daily.time, "sleep") as sleep:
+            new, ok, message = qoder_daily.do_checkin(self.account)
+        sleep.assert_called()
+        claim.assert_not_called()
         self.assertEqual((new, ok), (False, False))
         self.assertIn("下发每日积分活动", message)
 
